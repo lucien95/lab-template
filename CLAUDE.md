@@ -32,8 +32,11 @@ Lab metadata lives in `lab.json` (the single source). Sandbox identifiers live i
 - `security/exceptions.json`: the only way to accept a Checkov/Trivy finding. Each entry needs an id,
   tool, scope, reason, owner and issue, and expires at most 30 days after it is accepted; an expired
   entry fails the gate. Gitleaks allows no exceptions.
-- Workflows: ci.yml (no credentials), plan.yml (PR comment, plan identity), apply.yml (saved plan, `sandbox`
-  approval, apply identity), destroy.yml (manual + TTL). OIDC/WIF only; actions pinned to commit
-  SHAs; top-level `permissions: {}`.
+- Workflows: ci.yml (no credentials); plan.yml (plan identity; saved plan to the private state bucket's
+  `plans/`, PR comment = counts + addresses + SHA-256, never values); apply.yml (the merged PR's plan only,
+  SHA-256 verified, `sandbox` approval, apply identity); destroy.yml (manual + TTL); tool-updates.yml
+  (monthly check of pinned images). OIDC/WIF only; actions pinned to commit SHAs; top-level
+  `permissions: {}`. Never print plan text or values in a public log.
+- `lab.json` `ttl` is at most 14 days after `createdAt` (`tools/lab_meta.py`, Terraform precondition).
 - `docs/`: problem, ADRs, evidence, failure test, cost, runbook, interview, Medium draft.
   `portfolio/<slug>.mdx` follows the site's project template.

@@ -24,8 +24,8 @@ def wf(name: str) -> str:
 
 
 class Workflows(unittest.TestCase):
-    def test_all_four_exist(self):
-        self.assertEqual([p.name for p in WORKFLOWS], ["apply.yml", "ci.yml", "destroy.yml", "plan.yml"])
+    def test_all_five_exist(self):
+        self.assertEqual([p.name for p in WORKFLOWS], ["apply.yml", "ci.yml", "destroy.yml", "plan.yml", "tool-updates.yml"])
 
     def test_top_level_permissions_are_empty_and_every_job_declares_its_own(self):
         for p in WORKFLOWS:
@@ -62,12 +62,12 @@ class Workflows(unittest.TestCase):
         self.assertNotIn("environment:", wf("plan.yml"))
 
         apply = jobs(wf("apply.yml"))
+        self.assertEqual(sorted(apply), ["apply", "detect", "resolve"])
         self.assertIn("environment: sandbox ", apply["apply"])
         self.assertIn("LAB_AWS_APPLY_ROLE_ARN", apply["apply"])
         self.assertIn("LAB_GCP_APPLY_SA", apply["apply"])
-        self.assertIn("apply -input=false -no-color -lock-timeout=5m tfplan", apply["apply"])
-        self.assertNotIn("environment:", apply["plan"])
-        self.assertNotRegex(apply["plan"], r"APPLY_ROLE|APPLY_SA")
+        self.assertNotRegex(apply["apply"], r"PLAN_ROLE|PLAN_SA|DESTROY")
+        self.assertNotIn("terraform -chdir=\"infra/$CLOUD\" plan", apply["apply"])
 
         destroy = jobs(wf("destroy.yml"))
         ttl, manual = destroy["destroy-ttl"], destroy["destroy-manual"]
@@ -81,6 +81,26 @@ class Workflows(unittest.TestCase):
         self.assertIn("github.event_name == 'workflow_dispatch'", manual)
         for block in (ttl, manual):
             self.assertIn("tools/verify_teardown.sh", block)
+
+    def test_the_pr_never_sees_plan_values(self):
+        plan = jobs(wf("plan.yml"))["plan"]
+        self.assertIn("> /dev/null 2> plan.err", plan)  # plan text never reaches the log
+        self.assertIn("plan_integrity.py summary", plan)
+        self.assertIn("plans/${{ needs.detect.outputs.slug }}/${{ github.run_id }}.tfplan", plan)
+        self.assertNotRegex(plan, r"upload-artifact|cat plan\.txt|tail -c")
+        for p in WORKFLOWS:
+            self.assertNotIn("upload-artifact@", p.read_text(), p.name)
+
+    def test_apply_verifies_the_hash_before_applying_that_file(self):
+        block = jobs(wf("apply.yml"))["apply"]
+        download = block.index("plans/$SLUG/$run.tfplan")
+        verify = block.index("plan_integrity.py verify")
+        apply = block.index('apply -input=false -no-color -lock-timeout=5m tfplan')
+        self.assertLess(download, verify)
+        self.assertLess(verify, apply)
+        resolve = jobs(wf("apply.yml"))["resolve"]
+        self.assertIn("merged_tree", resolve)
+        self.assertIn("plan_integrity.py resolve", resolve)
 
     def test_cloud_jobs_wait_for_settings(self):
         for name in ("plan.yml", "apply.yml", "destroy.yml"):

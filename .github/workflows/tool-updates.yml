@@ -1,0 +1,51 @@
+# Monthly: check every tool image pinned in the Makefile for a newer release or a new digest behind
+# the same tag, and open (or update) one issue listing the new pins. Dependabot covers the actions
+# (.github/dependabot.yml); it can't see digests inside a Makefile. Nothing is bumped automatically.
+name: tool-updates
+
+on:
+  schedule:
+    - cron: '23 6 1 * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: tool-updates
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: check pinned tool images
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write # the update issue
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: check
+        env:
+          GITHUB_TOKEN: ${{ github.token }} # GitHub releases API rate limit only
+        run: python3 tools/image_updates.py --makefile Makefile --report image-updates.md >> "$GITHUB_OUTPUT"
+      - name: Open, update or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPDATES: ${{ steps.check.outputs.updates }}
+          ERRORS: ${{ steps.check.outputs.errors }}
+        run: |
+          cat image-updates.md >> "$GITHUB_STEP_SUMMARY"
+          num=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" \
+            --jq '.[] | select(.pull_request == null and (.body // "" | startswith("<!-- tool-image-updates -->"))) | .number' | head -n1)
+          if [ "$UPDATES" != 0 ] || [ "$ERRORS" != 0 ]; then
+            title="Tool image updates: $UPDATES available"
+            if [ -n "$num" ]; then
+              gh issue edit "$num" --repo "$GITHUB_REPOSITORY" --title "$title" --body-file image-updates.md
+            else
+              gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file image-updates.md
+            fi
+          elif [ -n "$num" ]; then
+            gh issue close "$num" --repo "$GITHUB_REPOSITORY" --comment "Every pinned tool image is current."
+          fi

@@ -30,11 +30,27 @@ gh api -X PUT repos/lucien95/<repo>/actions/permissions/workflow \
 
 ## Operate
 
-- **Plan:** open a PR. plan.yml posts the plan as a comment, one per cloud. The plan output is public on a
-  public repo: keep secrets out of outputs and mark sensitive values `sensitive = true`.
-- **Apply:** merge to main, then approve the `sandbox` deployment in the Actions run. The approved
-  saved plan is applied; a stale plan fails, and then you re-run.
-- **Extend:** change `ttl` in `lab.json` in a PR.
+- **Plan:** open a PR. plan.yml runs the plan with the plan identity.
+  - **Where the plan goes:** the saved plan is written to `plans/<slug>/<run-id>.tfplan` in the private
+    state bucket (S3 / GCS). Only the plan identity can write there and only the apply identity can read;
+    a lifecycle rule deletes it after 1 day.
+  - **What the PR sees:** one comment per cloud with **only** the action counts, the resource addresses
+    and the plan's SHA-256. No attribute values, account/project IDs or plan text appear in comments,
+    logs or artifacts, because the repository is public. Only errors are printed when a plan fails.
+  - **To read the values:** download the object with the plan identity's access, or plan locally against
+    the sandbox with read-only credentials.
+- **Apply:** merge the PR (it must be up to date with main), then approve the `sandbox` deployment in the
+  apply run.
+  - **What apply checks:** that the merged tree equals the PR's head tree, and takes the run id and
+    SHA-256 from plan.yml's comment for that head commit. It downloads that object with the apply identity
+    and recomputes the SHA-256.
+  - **If the hash doesn't match, apply fails.** If it matches, it applies that file and nothing else.
+  - **If apply fails:** a stale plan (state changed since), a plan older than 1 day, or a PR that wasn't up
+    to date: open a new PR to re-plan. Infra changes pushed directly to main never apply.
+  - **Outputs:** apply prints resource IDs and non-sensitive outputs to the public log, so mark anything
+    private `sensitive = true`.
+- **Extend:** change `ttl` in `lab.json` in a PR, at most 14 days after `createdAt`
+  (tools/lab_meta.py and the Terraform precondition both reject more). Longer means a new lab.
 - **Destroy now:** Actions → destroy → Run workflow, then approve `sandbox`.
 - **Automatic destroy:** the warning issue opens 24 h before `ttl` ends. After that, the hourly run
   destroys through `sandbox-ttl`, checks that nothing tagged `lab=<slug>` remains, and opens a PR

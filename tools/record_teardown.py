@@ -1,4 +1,4 @@
-"""Record a teardown: lab.json lifecycle → torn-down with tornDownAt, and a line in docs/cost.md.
+"""Record a teardown: lab.json tornDownAt (and lifecycle executed → torn-down), and a line in docs/cost.md.
 The final cost is not known at destroy time (billing lags 24–48 h): it stays NOT YET RECORDED
 until it is read from the billing export.
 
@@ -20,7 +20,9 @@ def record(root: Path, date: str, how: str, run: str) -> None:
     dt.date.fromisoformat(date)
     lab_path = root / "lab.json"
     meta = json.loads(lab_path.read_text())
-    meta["lifecycle"] = "torn-down"
+    # Only a lab that ran becomes torn-down; a destroy of a planned lab just records the date.
+    if meta.get("lifecycle") == "executed":
+        meta["lifecycle"] = "torn-down"
     meta["tornDownAt"] = date
     lab_path.write_text(json.dumps(meta, indent=2) + "\n")
     cost = root / "docs" / "cost.md"

@@ -50,4 +50,19 @@ lab repositories (`repo:lucien95/<lab>`) and, where shown, to a GitHub environme
 | plan (role / SA)                | pull requests and `main`                         | read-only on the sandbox, plus state read and lock                                                                                  |
 | apply (role / SA)               | environment `sandbox` only                       | create, change and delete lab resources in the sandbox, plus state read/write                                                       |
 | **destroy-only** (role / SA)    | environment `sandbox-ttl` only                   | **only** read and delete resources tagged/labelled `lab=<slug>`; create or modify nothing. Plus state read/write, and the tag/asset search used by `tools/verify_teardown.sh` |
-| state buckets (S3 / GCS)        | n/a                                              | versioned, encrypted, private; one key/prefix per lab (`labs/<slug>/<cloud>`)                                                       |
+| state buckets (S3 / GCS)        | n/a                                              | versioning on, public access blocked, encryption at rest; state at `labs/<slug>/<cloud>`                                            |
+
+### `plans/` prefix in each state bucket (saved plans)
+
+plan.yml writes `plans/<slug>/<run-id>.tfplan`; apply.yml reads that exact object and checks its SHA-256
+against the approved PR before applying it.
+
+| Identity     | `plans/*` in the S3 bucket (AWS)        | `plans/*` in the GCS bucket (GCP)                                                |
+| ------------ | --------------------------------------- | -------------------------------------------------------------------------------- |
+| plan         | `s3:PutObject` only (no read, no delete) | `storage.objects.create` only (IAM condition on the `plans/` prefix)            |
+| apply        | `s3:GetObject` only (no write)          | `storage.objects.get` only (IAM condition on the `plans/` prefix)                |
+| destroy-only | none                                    | none                                                                             |
+
+**Lifecycle rule:** both buckets expire objects under `plans/` 1 day after creation (S3 lifecycle
+`Expiration: Days 1` with a `plans/` prefix filter, plus noncurrent versions after 1 day; a GCS lifecycle
+`Delete` with `age: 1` and `matchesPrefix: ["plans/"]`). State objects are not affected.

@@ -26,5 +26,13 @@ resource "terraform_data" "lab_metadata" {
       condition     = can(regex("^\\d{4}-\\d{2}-\\d{2}$", local.lab.ttl)) && can(formatdate("YYYY-MM-DD", "${local.lab.ttl}T00:00:00Z"))
       error_message = "lab.json ttl must be a YYYY-MM-DD date (the lab's last day, UTC)."
     }
+    precondition {
+      # Labs are short-lived: at most 14 days from creation (tools/lab_meta.py enforces the same in CI).
+      condition = (
+        timecmp("${local.lab.ttl}T00:00:00Z", "${local.lab.createdAt}T00:00:00Z") >= 0 &&
+        timecmp("${local.lab.ttl}T00:00:00Z", timeadd("${local.lab.createdAt}T00:00:00Z", "336h")) <= 0
+      )
+      error_message = "lab.json ttl must be between createdAt and 14 days after it."
+    }
   }
 }

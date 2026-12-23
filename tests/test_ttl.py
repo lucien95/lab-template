@@ -35,7 +35,7 @@ class Ttl(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             (root / "docs").mkdir()
-            (root / "lab.json").write_text(json.dumps({"slug": "x", "lifecycle": "executed"}))
+            (root / "lab.json").write_text(json.dumps({"slug": "x", "lifecycle": "executed", "executedAt": "2027-01-20"}))
             (root / "docs/cost.md").write_text("# Cost\n\n## Teardown log\n")
             record(root, "2027-02-01", "scheduled TTL destroy", "https://example.com/run/1")
             meta = json.loads((root / "lab.json").read_text())
@@ -45,3 +45,15 @@ class Ttl(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RecordPlanned(unittest.TestCase):
+    def test_a_planned_lab_keeps_its_lifecycle(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "docs").mkdir()
+            (root / "lab.json").write_text(json.dumps({"slug": "x", "lifecycle": "planned"}))
+            (root / "docs/cost.md").write_text("# Cost\n")
+            record(root, "2027-02-01", "scheduled TTL destroy", "https://example.com/run/1")
+            meta = json.loads((root / "lab.json").read_text())
+            self.assertEqual((meta["lifecycle"], meta["tornDownAt"]), ("planned", "2027-02-01"))

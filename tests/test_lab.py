@@ -5,13 +5,9 @@ import re
 import unittest
 from pathlib import Path
 
+from tools.lab_meta import validate
+
 ROOT = Path(__file__).resolve().parent.parent
-# Mirrors cloudwithlucien src/lib/projects.ts. Keep in sync; never add values here first.
-CATEGORIES = ["DevSecOps", "CI/CD", "Kubernetes", "Reliability", "Infrastructure", "Serverless & events", "AI & LLMOps"]
-CLOUDS = ["AWS", "GCP", "Multi-Cloud"]
-PROJECT_TYPES = ["Real-World Problem", "New Service/AI Showcase", "Core IaC Pattern"]
-TIERS = ["compact", "full"]
-LIFECYCLES = ["planned", "executed", "torn-down"]
 DIRS = {"AWS": {"aws"}, "GCP": {"gcp"}, "Multi-Cloud": {"aws", "gcp"}}
 
 
@@ -20,17 +16,7 @@ class Lab(unittest.TestCase):
         self.lab = json.loads((ROOT / "lab.json").read_text())
 
     def test_lab_json(self):
-        lab = self.lab
-        self.assertRegex(lab["slug"], r"^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$")
-        self.assertIn(lab["category"], CATEGORIES)
-        self.assertIn(lab["cloud"], CLOUDS)
-        self.assertIn(lab["projectType"], PROJECT_TYPES)
-        self.assertIn(lab["tier"], TIERS)
-        self.assertIn(lab["lifecycle"], LIFECYCLES)
-        self.assertEqual(lab["owner"], "lucien")
-        self.assertRegex(lab["ttl"], r"^\d{4}-\d{2}-\d{2}$")
-        if lab["lifecycle"] == "torn-down":
-            self.assertIn("tornDownAt", lab)
+        self.assertEqual(validate(self.lab), [])
 
     def test_infra_dirs_match_the_cloud(self):
         present = {p.parent.name for p in ROOT.glob("infra/*/versions.tf")}

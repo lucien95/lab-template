@@ -1,5 +1,7 @@
-# On a pull request: terraform plan with the read-only plan identity, posted as a PR comment
-# (one comment per cloud, updated on every push). No static keys: OIDC (AWS) / WIF (GCP).
+# On a pull request: terraform plan with the plan identity. The saved plan goes to the private state
+# bucket (plans/<slug>/<run-id>.tfplan; only the plan identity writes, only apply reads, deleted after
+# 1 day). The PR gets a summary only: counts, resource addresses and the plan's SHA-256, never values
+# or the plan text (public repo). No static keys: OIDC (AWS) / WIF (GCP).
 name: plan
 
 on:
@@ -110,35 +112,40 @@ jobs:
         run: |
           python3 tools/lab_settings.py --env backend "$CLOUD" > backend.hcl
           terraform -chdir="infra/$CLOUD" init -input=false -lockfile=readonly -backend-config=../../backend.hcl
-      - name: terraform plan
+      - name: terraform plan (saved; nothing printed but errors)
         id: plan
         run: |
+          # The plan text and values stay out of logs and comments: this repository is public.
           set +e
-          terraform -chdir="infra/$CLOUD" plan -input=false -no-color -lock-timeout=5m \
-            -detailed-exitcode -out=tfplan > plan.txt 2>&1
+          terraform -chdir="infra/$CLOUD" plan -input=false -no-color -lock-timeout=5m -out=tfplan \
+            > /dev/null 2> plan.err
           code=$?
           set -e
-          cat plan.txt
-          echo "exitcode=$code" >> "$GITHUB_OUTPUT"
-          [ "$code" -ne 1 ]
-      - name: Post the plan on the PR
-        if: always() && steps.plan.outcome != 'skipped'
+          if [ "$code" -ne 0 ]; then cat plan.err; exit "$code"; fi
+          terraform -chdir="infra/$CLOUD" show -json tfplan > show.json
+          echo "sha256=$(python3 tools/plan_integrity.py sha256 "infra/$CLOUD/tfplan")" >> "$GITHUB_OUTPUT"
+      - name: Store the saved plan in the private state bucket (plans/<slug>/<run-id>.tfplan)
+        env:
+          KEY: plans/${{ needs.detect.outputs.slug }}/${{ github.run_id }}.tfplan
+        run: |
+          if [ "$CLOUD" = aws ]; then
+            aws s3 cp --no-progress "infra/$CLOUD/tfplan" "s3://$LAB_AWS_STATE_BUCKET/$KEY"
+          else
+            gcloud storage cp "infra/$CLOUD/tfplan" "gs://$LAB_GCP_STATE_BUCKET/$KEY"
+          fi
+          rm -f "infra/$CLOUD/tfplan"
+      - name: Post the plan summary on the PR (counts, addresses, SHA-256; no values)
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
-          OUTCOME: ${{ steps.plan.outcome }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          SHA256: ${{ steps.plan.outputs.sha256 }}
         run: |
-          marker="<!-- lab-plan:$CLOUD -->"
-          {
-            echo "$marker"
-            echo "### terraform plan · $CLOUD · ${GITHUB_SHA::7} · $OUTCOME"
-            echo
-            echo '```'
-            tail -c 60000 plan.txt
-            echo '```'
-          } > comment.md
+          python3 tools/plan_integrity.py summary --show show.json --cloud "$CLOUD" \
+            --run "$GITHUB_RUN_ID" --sha256 "$SHA256" --head "$HEAD_SHA" > comment.md
+          rm -f show.json
           id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
-            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id" | tail -n1)
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"<!-- lab-plan cloud=$CLOUD \"))) | .id" | tail -n1)
           if [ -n "$id" ]; then
             gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@comment.md > /dev/null
           else

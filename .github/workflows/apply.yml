@@ -1,5 +1,9 @@
-# On main: plan with the plan identity, then apply THAT saved plan with the apply identity,
-# behind the "sandbox" environment (required reviewer: Lucien). Nothing applies without approval.
+# On main: apply the plan that was approved on the merged PR, and nothing else.
+#  1. resolve: the push must come from a merged PR whose head tree equals the merged tree, and plan.yml
+#     must have posted a plan for that head commit (marker with run id + SHA-256).
+#  2. apply (environment "sandbox": Lucien approves): download plans/<slug>/<run-id>.tfplan from the
+#     private state bucket with the apply identity, recompute its SHA-256, fail unless it matches the
+#     approved PR's, then apply that plan file only. A stale plan fails: re-plan in a new PR.
 name: apply
 
 on:
@@ -8,7 +12,6 @@ on:
     paths:
       - 'infra/**'
       - 'lab.json'
-  workflow_dispatch:
 
 permissions: {}
 
@@ -49,90 +52,45 @@ jobs:
           LAB_GCP_DESTROY_SA: ${{ vars.LAB_GCP_DESTROY_SA }}
         run: python3 tools/lab_settings.py detect --roles plan,apply >> "$GITHUB_OUTPUT"
 
-  plan:
-    name: terraform plan · ${{ matrix.cloud }}
+  resolve:
+    name: resolve the approved plan
     needs: detect
     if: needs.detect.outputs.ready == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 5
     permissions:
       contents: read
-      id-token: write # OIDC / WIF sign-in
-    strategy:
-      fail-fast: false
-      matrix:
-        cloud: ${{ fromJSON(needs.detect.outputs.clouds) }}
-    env:
-      LAB_AWS_ACCOUNT_ID: ${{ vars.LAB_AWS_ACCOUNT_ID }}
-      LAB_AWS_REGION: ${{ vars.LAB_AWS_REGION }}
-      LAB_AWS_STATE_BUCKET: ${{ vars.LAB_AWS_STATE_BUCKET }}
-      LAB_GCP_PROJECT_ID: ${{ vars.LAB_GCP_PROJECT_ID }}
-      LAB_GCP_REGION: ${{ vars.LAB_GCP_REGION }}
-      LAB_GCP_STATE_BUCKET: ${{ vars.LAB_GCP_STATE_BUCKET }}
-      LAB_GCP_WIF_PROVIDER: ${{ vars.LAB_GCP_WIF_PROVIDER }}
-      TF_VAR_aws_account_id: ${{ vars.LAB_AWS_ACCOUNT_ID }}
-      TF_VAR_aws_region: ${{ vars.LAB_AWS_REGION }}
-      TF_VAR_gcp_project_id: ${{ vars.LAB_GCP_PROJECT_ID }}
-      TF_VAR_gcp_region: ${{ vars.LAB_GCP_REGION }}
-      TF_IN_AUTOMATION: '1'
-      CLOUD: ${{ matrix.cloud }}
+      pull-requests: read # the merged PR and its plan comments
+    outputs:
+      plans: ${{ steps.resolve.outputs.plans }}
+      changes: ${{ steps.resolve.outputs.changes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: AWS sign-in (OIDC, plan role)
-        if: matrix.cloud == 'aws'
-        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
-        with:
-          role-to-assume: ${{ vars.LAB_AWS_PLAN_ROLE_ARN }}
-          aws-region: ${{ vars.LAB_AWS_REGION }}
-          role-session-name: plan-${{ github.run_id }}
-      - name: Sandbox account only
-        if: matrix.cloud == 'aws'
+      - id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDS: ${{ needs.detect.outputs.clouds }}
         run: |
-          account=$(aws sts get-caller-identity --query Account --output text)
-          if [ "$account" != "$LAB_AWS_ACCOUNT_ID" ]; then
-            echo "::error::signed in to an account that is not the sandbox"; exit 1
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" \
+            --jq '[.[] | select(.merged_at != null)][0] | "\(.number) \(.head.sha)"')
+          if [ -z "$pr" ] || [ "$pr" = "null null" ]; then
+            echo "::error::$GITHUB_SHA is not a merged PR: infra changes reach main only through a planned PR"; exit 1
           fi
-      - name: GCP sign-in (Workload Identity Federation, plan service account)
-        if: matrix.cloud == 'gcp'
-        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
-        with:
-          workload_identity_provider: ${{ vars.LAB_GCP_WIF_PROVIDER }}
-          service_account: ${{ vars.LAB_GCP_PLAN_SA }}
-          project_id: ${{ vars.LAB_GCP_PROJECT_ID }}
-      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
-        with:
-          terraform_version: 1.17.3
-          terraform_wrapper: false
-      - name: terraform init (remote state from LAB_* variables)
-        run: |
-          python3 tools/lab_settings.py --env backend "$CLOUD" > backend.hcl
-          terraform -chdir="infra/$CLOUD" init -input=false -lockfile=readonly -backend-config=../../backend.hcl
-      - name: terraform plan (saved)
-        run: |
-          set +e
-          terraform -chdir="infra/$CLOUD" plan -input=false -no-color -lock-timeout=5m \
-            -detailed-exitcode -out=tfplan > "infra/$CLOUD/plan.txt" 2>&1
-          code=$?
-          set -e
-          cat "infra/$CLOUD/plan.txt"
-          [ "$code" -ne 1 ]
-          if [ "$code" -eq 2 ]; then echo true > "infra/$CLOUD/changes"; else echo false > "infra/$CLOUD/changes"; fi
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: tfplan-${{ matrix.cloud }}
-          path: |
-            infra/${{ matrix.cloud }}/tfplan
-            infra/${{ matrix.cloud }}/plan.txt
-            infra/${{ matrix.cloud }}/changes
-          retention-days: 1
-          if-no-files-found: error
+          read -r number head <<< "$pr"
+          merged_tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" --jq .tree.sha)
+          head_tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$head" --jq .tree.sha)
+          if [ "$merged_tree" != "$head_tree" ]; then
+            echo "::error::PR #$number was not up to date with main when merged, so its plan is not what main contains. Open a new PR to re-plan."; exit 1
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/issues/$number/comments" --paginate --jq '.[] | tojson' > comments.jsonl
+          python3 tools/plan_integrity.py resolve --comments comments.jsonl --clouds "$CLOUDS" --head "$head" >> "$GITHUB_OUTPUT"
 
   apply:
     name: terraform apply · ${{ matrix.cloud }}
-    needs: [detect, plan]
-    if: needs.detect.outputs.ready == 'true'
+    needs: [detect, resolve]
+    if: needs.detect.outputs.ready == 'true' && needs.resolve.outputs.changes == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: sandbox # required reviewer: Lucien (docs/runbook.md)
@@ -158,14 +116,12 @@ jobs:
       TF_VAR_gcp_region: ${{ vars.LAB_GCP_REGION }}
       TF_IN_AUTOMATION: '1'
       CLOUD: ${{ matrix.cloud }}
+      PLANS: ${{ needs.resolve.outputs.plans }} # {"<cloud>": {"run", "sha256", "changes"}}
+      SLUG: ${{ needs.detect.outputs.slug }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: tfplan-${{ matrix.cloud }}
-          path: infra/${{ matrix.cloud }}
       - name: AWS sign-in (OIDC, apply role)
         if: matrix.cloud == 'aws'
         uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
@@ -195,9 +151,18 @@ jobs:
         run: |
           python3 tools/lab_settings.py --env backend "$CLOUD" > backend.hcl
           terraform -chdir="infra/$CLOUD" init -input=false -lockfile=readonly -backend-config=../../backend.hcl
-      - name: terraform apply (the approved, saved plan)
+      - name: Download the approved saved plan (private state bucket)
         run: |
-          if [ "$(cat "infra/$CLOUD/changes")" != true ]; then
-            echo "No changes in the approved plan; nothing to apply."; exit 0
+          run=$(jq -r --arg c "$CLOUD" '.[$c].run' <<< "$PLANS")
+          key="plans/$SLUG/$run.tfplan"
+          if [ "$CLOUD" = aws ]; then
+            aws s3 cp --no-progress "s3://$LAB_AWS_STATE_BUCKET/$key" "infra/$CLOUD/tfplan"
+          else
+            gcloud storage cp "gs://$LAB_GCP_STATE_BUCKET/$key" "infra/$CLOUD/tfplan"
           fi
-          terraform -chdir="infra/$CLOUD" apply -input=false -no-color -lock-timeout=5m tfplan
+      - name: Verify the SHA-256 against the approved PR
+        run: |
+          approved=$(jq -r --arg c "$CLOUD" '.[$c].sha256' <<< "$PLANS")
+          python3 tools/plan_integrity.py verify --file "infra/$CLOUD/tfplan" --sha256 "$approved"
+      - name: terraform apply (that plan file only)
+        run: terraform -chdir="infra/$CLOUD" apply -input=false -no-color -lock-timeout=5m tfplan
