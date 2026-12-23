@@ -1,0 +1,4 @@
+{
+  "$comment": "Scoped, expiring exceptions for Checkov and Trivy findings (tools/findings_gate.py). Each needs id, tool (checkov|trivy), scope (a resource address or file path, glob allowed but not only wildcards), reason, owner, accepted, expires (at most 30 days after accepted) and issue. On its expires date the gate fails until the entry is removed or deliberately renewed. Secrets (Gitleaks) allow no exceptions.",
+  "exceptions": []
+}

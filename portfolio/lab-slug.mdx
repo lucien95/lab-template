@@ -1,0 +1,111 @@
+---
+# Portfolio case study for this lab. /publish-lab <slug> copies it (and diagrams/architecture.svg)
+# to cloudwithlucien src/content/projects/<slug>/index.mdx. Rename this file to <slug>.mdx.
+# Synced field for field from cloudwithlucien src/content/projects/_template/index.mdx @ 2069d82.
+# Sources: lab.json (classification, lifecycle, dates), docs/adr/*.md (decisions),
+# docs/failure-test.md (failureTest), docs/cost.md (labCostUsd), docs/interview.md (interview).
+# Rules: every claim must be true and traceable (a repo doc, a run, a measurement).
+# Guide: docs/adding-a-project.md
+title: Lab title
+slug: lab-slug # = lab.json slug; becomes /work/lab-slug
+summary: One or two sentences, max 220 characters. What it is and why it matters.
+
+# Classification
+category: DevSecOps # exactly one: DevSecOps | CI/CD | Kubernetes | Reliability | Infrastructure | Serverless & events | AI & LLMOps
+cloud: Multi-Cloud # AWS | GCP | Multi-Cloud (= lab.json cloud)
+projectType: Core IaC Pattern # Real-World Problem | New Service/AI Showcase | Core IaC Pattern
+tier: compact # compact (≥ 1 ADR once run) | full (≥ 3 ADRs once run)
+kind: lab # lab (shown as "lab · reference implementation") | professional
+
+# Lifecycle. planned is NEVER shown in production (no page, card, OG image or /projects.json entry).
+# executed / torn-down need: architecture, ADRs for the tier, results, failureTest, interview, executedAt.
+lifecycle: planned # planned | executed | torn-down
+# executedAt: 2027-01-15      # required once executed or torn-down
+# tornDownAt: 2027-01-20      # required when torn-down; not before executedAt
+# labCostUsd: 3.40            # optional; only the measured figure from docs/cost.md (billing export)
+
+services: [] # cloud services, e.g. [Cloud Run, Cloud SQL]
+problems: [] # short phrases (≤ 60 chars) matched in /projects.json, e.g. [keyless CI/CD]
+stack:
+  - Google Cloud
+  - Terraform
+skills: [cloud] # any of: cloud, devsecops, sre, devops, python, design (drives the role lens)
+
+# Links
+githubUrl: https://github.com/lucien95/lab-slug # required: this lab's own repository
+# mediumUrl: https://medium.com/@you/… # optional; adds "Read on Medium" to the card
+# lucidUrl: https://lucid.app/…        # optional; only a PUBLIC view-only link, never the edit URL
+# demo: https://example.com            # optional
+publishedAt: 2027-01-01
+featured: false
+
+# Optional banner above the case study (e.g. "Independent reference implementation…").
+# note: …
+
+# 1. Problem & constraints (required)
+problem: The situation, who it is for, and what makes it hard.
+constraints:
+  - A requirement or limit the design had to respect
+
+# 2. Architecture (required once executed). SVG exported from Lucidchart, next to this file.
+#    It is also the card's 16:10 diagram tile on /work. Diagram standard (docs/adding-a-project.md §3):
+#    1600×1000 landscape canvas, left → right (delivery → core services → observability),
+#    thin amber top rule, mono title "<CLOUD> · <short title>", bottom-right mono tag
+#    "cloudwithlucien · lab · <YYYY-MM>". No dark title banner, no "ARCHITECTURE BY" footer.
+#    Crop export margins with: node scripts/crop-diagram.mjs export.svg architecture.svg
+# architecture:
+#   image: ./architecture.svg
+#   alt: Describe what the diagram shows, the flow from left to right, in at least 40 characters.
+#   caption: Drawn in Lucidchart from the repository's docs.
+
+# 4. Decisions & trade-offs, one per docs/adr/NNNN-*.md (same five parts).
+#    Once executed: compact ≥ 1, full ≥ 3. Every field required.
+#    If the repo's docs don't support enough ADRs, add a TODO note for Lucien here; never invent one.
+decisions: []
+#  - title: Short name of the decision
+#    context: Why a decision was needed.
+#    options:
+#      - Option A
+#      - Option B
+#    decision: What was chosen, and the key parameter.
+#    tradeoffs:
+#      - What you gave up, accepted on purpose.
+#    consequences: What follows from it, good and bad.
+
+# 5. Results (≥ 1 once executed). Use not-yet-measured rather than guessing.
+results:
+  - label: What you will measure
+    status: not-yet-measured # or measured
+    # detail: The number or fact, with its conditions.
+    # evidence: https://link-to-a-run-or-record
+
+# 6. Failure test (required once executed). not-yet-run until the drill is done and recorded.
+# failureTest:
+#   status: run # run | not-yet-run
+#   broke: What you broke on purpose (e.g. deleted a zone's node pool).
+#   alerted: What fired, and how fast (e.g. burn-rate page after 4 min).
+#   recovered: How it recovered, automatically or by runbook, and how long it took.
+#   evidence: https://link-to-the-run-or-recording
+
+# 7. What I'd do differently (optional)
+differently: []
+
+# 8. Interview notes (required once executed). Exactly three questions; two-sentence answers.
+#    A TODO note for Lucien inside hides the whole section in production.
+# interview:
+#   pitch: The 2-minute version: problem, architecture, the hard part, the result.
+#   questions:
+#     - q: A Staff-level question an interviewer would ask about this design?
+#       a: First sentence answers it. Second sentence gives the evidence or the trade-off.
+#     - q: …
+#       a: …
+#     - q: …
+#       a: …
+---
+
+{/* 3. Implementation steps: the body. Headings at ## level. */}
+
+## How it was built
+
+1. First step.
+2. Second step.

@@ -1,0 +1,11 @@
+{
+  "slug": "lab-slug",
+  "title": "Lab title",
+  "cloud": "Multi-Cloud",
+  "category": "DevSecOps",
+  "projectType": "Core IaC Pattern",
+  "tier": "compact",
+  "owner": "lucien",
+  "ttl": "2099-12-31",
+  "lifecycle": "planned"
+}

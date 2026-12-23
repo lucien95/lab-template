@@ -1,0 +1,53 @@
+# LAB-SETTINGS contract
+
+lab-bootstrap (S2) publishes the sandbox settings in
+`~/projects/labs/lab-bootstrap/docs/LAB-SETTINGS.md`. Every lab reads them through
+`tools/lab_settings.py`. Locally the tool reads that file; in CI it reads the same values from
+`LAB_*` repository variables. These are identifiers, not credentials, and there are no static keys
+anywhere.
+
+## Format
+
+The file may contain any prose. The values must be in one fenced block tagged `lab-settings`,
+written as flat `key: value` lines:
+
+````md
+```lab-settings
+aws_account_id: <12-digit sandbox account>
+aws_region: <e.g. eu-west-2>
+aws_state_bucket: <S3 bucket for Terraform state>
+aws_plan_role_arn: <arn:aws:iam::…:role/…-plan>
+aws_apply_role_arn: <arn:aws:iam::…:role/…-apply>
+aws_destroy_role_arn: <arn:aws:iam::…:role/…-destroy>
+gcp_project_id: <sandbox project id>
+gcp_region: <e.g. europe-west2>
+gcp_state_bucket: <GCS bucket for Terraform state>
+gcp_wif_provider: <projects/…/locations/global/workloadIdentityPools/…/providers/…>
+gcp_plan_sa: <…-plan@….iam.gserviceaccount.com>
+gcp_apply_sa: <…-apply@….iam.gserviceaccount.com>
+gcp_destroy_sa: <…-destroy@….iam.gserviceaccount.com>
+```
+````
+
+A value that is empty, contains `<…>`, `TODO`, `PLACEHOLDER` or `CHANGE_ME`, or is an all-zero ID,
+counts as **pending**. While anything a step needs is pending, nothing touches a cloud:
+`check` exits 3, and plan.yml, apply.yml and destroy.yml skip their cloud jobs with
+"Cloud setup pending — plan/apply after lab-bootstrap is applied."
+
+| Command                                                | Does                                            |
+| ------------------------------------------------------ | ----------------------------------------------- |
+| `python3 tools/lab_settings.py check`                  | exit 0 when ready, 3 when pending (lists keys)  |
+| `python3 tools/lab_settings.py backend aws\|gcp`       | prints `backend.hcl` (state key `labs/<slug>/…`) |
+| `python3 tools/lab_settings.py gh-vars --repo O/R`     | prints the `gh variable set LAB_…` commands     |
+
+## What lab-bootstrap must create
+
+Each identity can reach the sandbox account or project only. The OIDC/WIF trust is bound to the
+lab repositories (`repo:lucien95/<lab>`) and, where shown, to a GitHub environment.
+
+| Identity                        | Trusted for                                      | Can                                                                                                                                 |
+| ------------------------------- | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
+| plan (role / SA)                | pull requests and `main`                         | read-only on the sandbox, plus state read and lock                                                                                  |
+| apply (role / SA)               | environment `sandbox` only                       | create, change and delete lab resources in the sandbox, plus state read/write                                                       |
+| **destroy-only** (role / SA)    | environment `sandbox-ttl` only                   | **only** read and delete resources tagged/labelled `lab=<slug>`; create or modify nothing. Plus state read/write, and the tag/asset search used by `tools/verify_teardown.sh` |
+| state buckets (S3 / GCS)        | n/a                                              | versioned, encrypted, private; one key/prefix per lab (`labs/<slug>/<cloud>`)                                                       |

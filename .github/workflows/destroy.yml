@@ -1,0 +1,271 @@
+# Teardown, two ways:
+#  - manual (workflow_dispatch): destroy with the apply identity behind "sandbox" (Lucien approves);
+#  - scheduled (hourly): 24 h before ttl ends, open/update a warning issue; once ttl has passed,
+#    destroy automatically through "sandbox-ttl" (no reviewers) with the destroy-only identity,
+#    which can only delete resources labelled lab=<slug> in the sandbox (lab-bootstrap).
+# Both verify nothing tagged lab=<slug> remains, then open a PR recording tornDownAt.
+# Skipped on the template repository itself, while settings are pending, and once torn down.
+name: destroy
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: destroy
+  cancel-in-progress: false
+
+jobs:
+  detect:
+    if: ${{ !endsWith(github.repository, '/lab-template') }}
+    name: detect (settings, clouds)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read # an open teardown PR means the destroy already ran
+    outputs:
+      ready: ${{ steps.detect.outputs.ready }}
+      clouds: ${{ steps.detect.outputs.clouds }}
+      slug: ${{ steps.detect.outputs.slug }}
+      action: ${{ steps.ttl.outputs.action }}
+      ttl: ${{ steps.ttl.outputs.ttl }}
+      destroy_at: ${{ steps.ttl.outputs.destroy_at }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: detect
+        # No LAB_* variables yet (before lab-bootstrap): ready=false, every cloud job is skipped.
+        env:
+          LAB_AWS_ACCOUNT_ID: ${{ vars.LAB_AWS_ACCOUNT_ID }}
+          LAB_AWS_REGION: ${{ vars.LAB_AWS_REGION }}
+          LAB_AWS_STATE_BUCKET: ${{ vars.LAB_AWS_STATE_BUCKET }}
+          LAB_AWS_PLAN_ROLE_ARN: ${{ vars.LAB_AWS_PLAN_ROLE_ARN }}
+          LAB_AWS_APPLY_ROLE_ARN: ${{ vars.LAB_AWS_APPLY_ROLE_ARN }}
+          LAB_AWS_DESTROY_ROLE_ARN: ${{ vars.LAB_AWS_DESTROY_ROLE_ARN }}
+          LAB_GCP_PROJECT_ID: ${{ vars.LAB_GCP_PROJECT_ID }}
+          LAB_GCP_REGION: ${{ vars.LAB_GCP_REGION }}
+          LAB_GCP_STATE_BUCKET: ${{ vars.LAB_GCP_STATE_BUCKET }}
+          LAB_GCP_WIF_PROVIDER: ${{ vars.LAB_GCP_WIF_PROVIDER }}
+          LAB_GCP_PLAN_SA: ${{ vars.LAB_GCP_PLAN_SA }}
+          LAB_GCP_APPLY_SA: ${{ vars.LAB_GCP_APPLY_SA }}
+          LAB_GCP_DESTROY_SA: ${{ vars.LAB_GCP_DESTROY_SA }}
+          ROLES: ${{ github.event_name == 'schedule' && 'destroy' || 'apply' }}
+        run: python3 tools/lab_settings.py detect --roles "$ROLES" >> "$GITHUB_OUTPUT"
+      - id: ttl
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 tools/ttl.py >> "$GITHUB_OUTPUT"
+          open=$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --search "head:teardown/" --json number --jq length)
+          if [ "$open" != 0 ]; then echo "action=none" >> "$GITHUB_OUTPUT"; echo "A teardown PR is open: nothing to do."; fi
+
+  warn:
+    name: warn 24 h before ttl
+    needs: detect
+    if: github.event_name == 'schedule' && needs.detect.outputs.ready == 'true' && (needs.detect.outputs.action == 'warn' || needs.detect.outputs.action == 'destroy')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write # the warning issue
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SLUG: ${{ needs.detect.outputs.slug }}
+      TTL: ${{ needs.detect.outputs.ttl }}
+      DESTROY_AT: ${{ needs.detect.outputs.destroy_at }}
+    steps:
+      - name: Open or update the warning issue
+        run: |
+          marker="<!-- lab-ttl:$SLUG -->"
+          title="Lab $SLUG will be destroyed on $DESTROY_AT"
+          body="$marker
+          Lab $SLUG will be destroyed on $DESTROY_AT (ttl $TTL, UTC). To extend, change ttl in a PR."
+          num=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" \
+            --jq ".[] | select(.pull_request == null and (.body // \"\" | startswith(\"$marker\"))) | .number" | head -n1)
+          if [ -n "$num" ]; then
+            gh issue edit "$num" --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          fi
+
+  destroy-ttl:
+    name: destroy after ttl · ${{ matrix.cloud }}
+    needs: detect # not on warn: a failed warning must never keep an expired lab running
+    if: github.event_name == 'schedule' && needs.detect.outputs.ready == 'true' && needs.detect.outputs.action == 'destroy'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: sandbox-ttl # no reviewers; only reachable after ttl, with the destroy-only identity
+    permissions:
+      contents: read
+      id-token: write # OIDC / WIF sign-in
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        cloud: ${{ fromJSON(needs.detect.outputs.clouds) }}
+    env:
+      LAB_AWS_ACCOUNT_ID: ${{ vars.LAB_AWS_ACCOUNT_ID }}
+      LAB_AWS_REGION: ${{ vars.LAB_AWS_REGION }}
+      LAB_AWS_STATE_BUCKET: ${{ vars.LAB_AWS_STATE_BUCKET }}
+      LAB_GCP_PROJECT_ID: ${{ vars.LAB_GCP_PROJECT_ID }}
+      LAB_GCP_REGION: ${{ vars.LAB_GCP_REGION }}
+      LAB_GCP_STATE_BUCKET: ${{ vars.LAB_GCP_STATE_BUCKET }}
+      LAB_GCP_WIF_PROVIDER: ${{ vars.LAB_GCP_WIF_PROVIDER }}
+      TF_VAR_aws_account_id: ${{ vars.LAB_AWS_ACCOUNT_ID }}
+      TF_VAR_aws_region: ${{ vars.LAB_AWS_REGION }}
+      TF_VAR_gcp_project_id: ${{ vars.LAB_GCP_PROJECT_ID }}
+      TF_VAR_gcp_region: ${{ vars.LAB_GCP_REGION }}
+      TF_IN_AUTOMATION: '1'
+      CLOUD: ${{ matrix.cloud }}
+      SLUG: ${{ needs.detect.outputs.slug }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: AWS sign-in (OIDC, destroy role)
+        if: matrix.cloud == 'aws'
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.LAB_AWS_DESTROY_ROLE_ARN }}
+          aws-region: ${{ vars.LAB_AWS_REGION }}
+          role-session-name: destroy-${{ github.run_id }}
+      - name: Sandbox account only
+        if: matrix.cloud == 'aws'
+        run: |
+          account=$(aws sts get-caller-identity --query Account --output text)
+          if [ "$account" != "$LAB_AWS_ACCOUNT_ID" ]; then
+            echo "::error::signed in to an account that is not the sandbox"; exit 1
+          fi
+      - name: GCP sign-in (Workload Identity Federation, destroy service account)
+        if: matrix.cloud == 'gcp'
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ vars.LAB_GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.LAB_GCP_DESTROY_SA }}
+          project_id: ${{ vars.LAB_GCP_PROJECT_ID }}
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.17.3
+          terraform_wrapper: false
+      - name: terraform init (remote state from LAB_* variables)
+        run: |
+          python3 tools/lab_settings.py --env backend "$CLOUD" > backend.hcl
+          terraform -chdir="infra/$CLOUD" init -input=false -lockfile=readonly -backend-config=../../backend.hcl
+      - name: terraform destroy (ttl passed)
+        run: terraform -chdir="infra/$CLOUD" destroy -auto-approve -input=false -no-color -lock-timeout=5m
+      - name: Verify nothing tagged lab=<slug> remains
+        run: |
+          where=$([ "$CLOUD" = aws ] && echo "$LAB_AWS_REGION" || echo "$LAB_GCP_PROJECT_ID")
+          bash tools/verify_teardown.sh "$CLOUD" "$SLUG" "$where"
+
+  destroy-manual:
+    name: destroy (approved) · ${{ matrix.cloud }}
+    needs: detect
+    if: github.event_name == 'workflow_dispatch' && needs.detect.outputs.ready == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: sandbox # required reviewer: Lucien
+    permissions:
+      contents: read
+      id-token: write # OIDC / WIF sign-in
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        cloud: ${{ fromJSON(needs.detect.outputs.clouds) }}
+    env:
+      LAB_AWS_ACCOUNT_ID: ${{ vars.LAB_AWS_ACCOUNT_ID }}
+      LAB_AWS_REGION: ${{ vars.LAB_AWS_REGION }}
+      LAB_AWS_STATE_BUCKET: ${{ vars.LAB_AWS_STATE_BUCKET }}
+      LAB_GCP_PROJECT_ID: ${{ vars.LAB_GCP_PROJECT_ID }}
+      LAB_GCP_REGION: ${{ vars.LAB_GCP_REGION }}
+      LAB_GCP_STATE_BUCKET: ${{ vars.LAB_GCP_STATE_BUCKET }}
+      LAB_GCP_WIF_PROVIDER: ${{ vars.LAB_GCP_WIF_PROVIDER }}
+      TF_VAR_aws_account_id: ${{ vars.LAB_AWS_ACCOUNT_ID }}
+      TF_VAR_aws_region: ${{ vars.LAB_AWS_REGION }}
+      TF_VAR_gcp_project_id: ${{ vars.LAB_GCP_PROJECT_ID }}
+      TF_VAR_gcp_region: ${{ vars.LAB_GCP_REGION }}
+      TF_IN_AUTOMATION: '1'
+      CLOUD: ${{ matrix.cloud }}
+      SLUG: ${{ needs.detect.outputs.slug }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: AWS sign-in (OIDC, apply role)
+        if: matrix.cloud == 'aws'
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.LAB_AWS_APPLY_ROLE_ARN }}
+          aws-region: ${{ vars.LAB_AWS_REGION }}
+          role-session-name: apply-${{ github.run_id }}
+      - name: Sandbox account only
+        if: matrix.cloud == 'aws'
+        run: |
+          account=$(aws sts get-caller-identity --query Account --output text)
+          if [ "$account" != "$LAB_AWS_ACCOUNT_ID" ]; then
+            echo "::error::signed in to an account that is not the sandbox"; exit 1
+          fi
+      - name: GCP sign-in (Workload Identity Federation, apply service account)
+        if: matrix.cloud == 'gcp'
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ vars.LAB_GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.LAB_GCP_APPLY_SA }}
+          project_id: ${{ vars.LAB_GCP_PROJECT_ID }}
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.17.3
+          terraform_wrapper: false
+      - name: terraform init (remote state from LAB_* variables)
+        run: |
+          python3 tools/lab_settings.py --env backend "$CLOUD" > backend.hcl
+          terraform -chdir="infra/$CLOUD" init -input=false -lockfile=readonly -backend-config=../../backend.hcl
+      - name: terraform destroy (approved)
+        run: terraform -chdir="infra/$CLOUD" destroy -auto-approve -input=false -no-color -lock-timeout=5m
+      - name: Verify nothing tagged lab=<slug> remains
+        run: |
+          where=$([ "$CLOUD" = aws ] && echo "$LAB_AWS_REGION" || echo "$LAB_GCP_PROJECT_ID")
+          bash tools/verify_teardown.sh "$CLOUD" "$SLUG" "$where"
+
+  record:
+    name: record tornDownAt
+    needs: [detect, destroy-ttl, destroy-manual]
+    if: always() && (needs.destroy-ttl.result == 'success' || needs.destroy-manual.result == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # push the teardown branch
+      pull-requests: write # open the teardown PR
+      issues: write # comment on the warning issue
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SLUG: ${{ needs.detect.outputs.slug }}
+      HOW: ${{ github.event_name == 'schedule' && 'scheduled TTL destroy' || 'approved manual destroy' }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Record tornDownAt and open a PR
+        run: |
+          today=$(date -u +%F)
+          python3 tools/record_teardown.py --date "$today" --how "$HOW" --run "$RUN_URL"
+          branch="teardown/$SLUG-$GITHUB_RUN_ID"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git commit -am "Teardown: $SLUG destroyed $today ($HOW)"
+          git push "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" "$branch"
+          url=$(gh pr create --repo "$GITHUB_REPOSITORY" --head "$branch" --title "Teardown: $SLUG destroyed $today" \
+            --body "Destroyed by the $HOW ($RUN_URL); nothing tagged lab=$SLUG remains. Record the final cost in docs/cost.md from the billing export before merging.")
+          marker="<!-- lab-ttl:$SLUG -->"
+          num=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" \
+            --jq ".[] | select(.pull_request == null and (.body // \"\" | startswith(\"$marker\"))) | .number" | head -n1)
+          if [ -n "$num" ]; then
+            gh issue comment "$num" --repo "$GITHUB_REPOSITORY" --body "Destroyed $today by the $HOW ($RUN_URL). Teardown verified by tag. Record: $url"
+          fi
