@@ -10,6 +10,12 @@ Replace `<repo>` with the lab repository name. `120702469` is the GitHub user id
 # Repository variables from LAB-SETTINGS.md (identifiers, not secrets)
 python3 tools/lab_settings.py gh-vars --repo lucien95/<repo>
 
+# OIDC subject: include the branch, so lab-bootstrap's AWS roles can require main even for
+# environment jobs (repo:lucien95/<repo>:environment:sandbox:ref:refs/heads/main). `check` must pass
+# before the environments are created; it fails if the template is anything else.
+bash tools/oidc_subject.sh set lucien95/<repo>
+bash tools/oidc_subject.sh check lucien95/<repo>
+
 # "sandbox": apply and manual destroy wait for Lucien's approval; main branch only
 gh api -X PUT repos/lucien95/<repo>/environments/sandbox --input - <<'JSON'
 {"reviewers":[{"type":"User","id":120702469}],"prevent_self_review":false,
