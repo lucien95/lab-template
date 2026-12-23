@@ -108,6 +108,26 @@ class Workflows(unittest.TestCase):
                 if "id-token: write" in block:
                     self.assertIn("needs.detect.outputs.ready == 'true'", block, f"{name}:{job}")
 
+    def test_runbook_sets_and_checks_the_oidc_subject_before_the_environments(self):
+        runbook = (ROOT / "docs/runbook.md").read_text()
+        set_at = runbook.index("bash tools/oidc_subject.sh set lucien95/<repo>")
+        check_at = runbook.index("bash tools/oidc_subject.sh check lucien95/<repo>")
+        env_at = runbook.index("environments/sandbox ")
+        self.assertLess(set_at, check_at)
+        self.assertLess(check_at, env_at)
+
+    def test_oidc_subject_template_is_repo_context_ref(self):
+        script = (ROOT / "tools/oidc_subject.sh").read_text()
+        self.assertIn('{"use_default":false,"include_claim_keys":["repo","context","ref"]}', script)
+        self.assertIn('.include_claim_keys == ["repo","context","ref"]', script)
+        self.assertIn("use_immutable_subject // false) == false", script)
+
+    def test_sandbox_ttl_is_used_only_by_the_scheduled_destroy(self):
+        for p in WORKFLOWS:
+            for job, block in jobs(p.read_text()).items():
+                if "environment: sandbox-ttl" in block:
+                    self.assertEqual((p.name, job), ("destroy.yml", "destroy-ttl"))
+
     def test_scheduled_destroy_skips_the_template_itself(self):
         self.assertIn("!endsWith(github.repository, '/lab-template')", jobs(wf("destroy.yml"))["detect"])
 

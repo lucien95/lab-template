@@ -43,11 +43,13 @@ counts as **pending**. While anything a step needs is pending, nothing touches a
 ## What lab-bootstrap must create
 
 Each identity can reach the sandbox account or project only. The OIDC/WIF trust is bound to the
-lab repositories (`repo:lucien95/<lab>`) and, where shown, to a GitHub environment.
+lab repositories (`repo:lucien95/<lab>`), the event, and, where shown, to a GitHub environment on
+`main`. For AWS this needs each lab repo's OIDC subject to include the ref
+(`tools/oidc_subject.sh`, run from `docs/runbook.md`).
 
 | Identity                        | Trusted for                                      | Can                                                                                                                                 |
 | ------------------------------- | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
-| plan (role / SA)                | pull requests and `main`                         | read-only on the sandbox, plus state read and lock                                                                                  |
+| plan (role / SA)                | pull requests                                    | read-only on the sandbox, plus state read and lock                                                                                  |
 | apply (role / SA)               | environment `sandbox` only                       | create, change and delete lab resources in the sandbox, plus state read/write                                                       |
 | **destroy-only** (role / SA)    | environment `sandbox-ttl` only                   | **only** read and delete resources tagged/labelled `lab=<slug>`; create or modify nothing. Plus state read/write, and the tag/asset search used by `tools/verify_teardown.sh` |
 | state buckets (S3 / GCS)        | n/a                                              | versioning on, public access blocked, encryption at rest; state at `labs/<slug>/<cloud>`                                            |
@@ -66,3 +68,17 @@ against the approved PR before applying it.
 **Lifecycle rule:** both buckets expire objects under `plans/` 1 day after creation (S3 lifecycle
 `Expiration: Days 1` with a `plans/` prefix filter, plus noncurrent versions after 1 day; a GCS lifecycle
 `Delete` with `age: 1` and `matchesPrefix: ["plans/"]`). State objects are not affected.
+
+## What labs must do to fit inside it
+
+lab-bootstrap's guardrails (its `docs/IDENTITY.md`) put a few rules on lab code:
+
+- **AWS IAM:** roles, policies and instance profiles a lab creates use `path = "/lab/"`, and every
+  role sets `permissions_boundary` to the `lab-boundary` policy
+  (`arn:aws:iam::<account>:policy/lab-bootstrap/lab-boundary`). lab-apply cannot create anything else.
+- **AWS regions:** the lab's region plus `us-east-1` only.
+- **Destroy-only identity:** it can delete but not modify, so resources that Terraform scales down
+  before deleting need the force option (for example `force_delete = true` on `aws_ecs_service`).
+- **GCP IAM:** no IAM bindings on service accounts (lab identities are denied
+  `serviceAccounts.setIamPolicy`), and project-level grants only for the workload roles in
+  lab-bootstrap's `grantable_roles`.
