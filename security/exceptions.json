@@ -1,4 +1,4 @@
 {
-  "$comment": "Scoped, expiring exceptions for Checkov and Trivy findings (tools/findings_gate.py). Each needs id, tool (checkov|trivy), scope (a resource address or file path, glob allowed but not only wildcards), reason, owner, accepted, expires (at most 30 days after accepted) and issue. On its expires date the gate fails until the entry is removed or deliberately renewed. Secrets (Gitleaks) allow no exceptions.",
+  "$comment": "Scoped exceptions for Checkov and Trivy findings (tools/findings_gate.py). Every entry has id, tool (checkov|trivy), scope (a resource address or file path; glob allowed, not only wildcards), reason, owner, accepted and a kind. kind temporary: a finding to fix; expires at most 30 days after accepted, plus issue. kind design: a deliberate choice; adr (an existing docs/adr/NNNN-*.md that names the check) and review_by at most 12 months after accepted; no expires. The gate fails on an expired or due entry, on a malformed one, and on a design entry that matches nothing. Secrets (Gitleaks) allow no exceptions.",
   "exceptions": []
 }

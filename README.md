@@ -20,6 +20,18 @@ NOT YET EXECUTED. Links to `docs/evidence/`, workflow runs and the failure test.
 Destroyed at ttl (`lab.json`) by destroy.yml, after checking that nothing tagged `lab=<slug>` remains.
 Final cost: see [docs/cost.md](docs/cost.md).
 
+## Accepted scanner findings
+
+Checkov and Trivy findings fail `make ci` unless `security/exceptions.json` accepts them, one scoped
+entry per finding and resource. Each entry is one of two kinds:
+- **temporary:** a finding to fix. It expires at most 30 days after it is accepted and points at an
+  issue. On its expiry date the gate fails.
+- **design:** a deliberate choice. It cites an ADR in `docs/adr/` that names the check, and has a
+  review date at most 12 months out. Once that date passes the gate fails, and it also fails if the entry
+  no longer matches any finding (the finding is gone, or the scanner can no longer read the resource).
+
+Gitleaks findings can't be accepted.
+
 ## Keeping the tools current
 
 Every check runs in a container pinned by tag **and** digest in the `Makefile`.
