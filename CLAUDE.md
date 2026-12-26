@@ -30,8 +30,12 @@ Lab metadata lives in `lab.json` (the single source). Sandbox identifiers live i
 - `make ci`: fmt, validate, terraform test, tflint, checkov, trivy, findings gate, gitleaks, actionlint,
   zizmor, unit tests. It needs only Docker and makes no cloud calls.
 - `security/exceptions.json`: the only way to accept a Checkov/Trivy finding. Each entry needs an id,
-  tool, scope, reason, owner and issue, and expires at most 30 days after it is accepted; an expired
-  entry fails the gate. Gitleaks allows no exceptions.
+  tool, scope, reason, owner, accepted and a `kind`:
+  - `temporary`: a finding to fix. `expires` at most 30 days after it is accepted, plus an `issue`.
+  - `design`: a deliberate choice. `adr` (an existing `docs/adr/NNNN-*.md` that names the check) and
+    `review_by` at most 12 months after it is accepted.
+  An expired or due entry fails the gate, and so does a design entry that matches no finding (the
+  finding is gone, or the scanner lost sight of the resource). Gitleaks allows no exceptions.
 - Workflows: ci.yml (no credentials); plan.yml (plan identity; saved plan to the private state bucket's
   `plans/`, PR comment = counts + addresses + SHA-256, never values); apply.yml (the merged PR's plan only,
   SHA-256 verified, `sandbox` approval, apply identity); destroy.yml (manual + TTL); tool-updates.yml

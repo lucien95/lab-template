@@ -3,6 +3,8 @@
 # Needs: docker, make. Network: provider/plugin/rule downloads only.
 SHELL := /bin/bash
 .SHELLFLAGS := -eu -o pipefail -c
+# Every `for` loop below ends its body with `|| exit 1`: macOS's bash 3.2 does not stop a loop on a
+# failing command under -e, so without it a failure in infra/aws was masked by a pass in infra/gcp.
 .DEFAULT_GOAL := ci
 .PHONY: ci fmt init validate tftest tflint checkov trivy gate gitleaks actionlint zizmor unit lock clean
 
@@ -43,18 +45,18 @@ fmt: | $(CACHE)/terraform
 init: | $(CACHE)/terraform
 	@for d in $(INFRA); do \
 	  echo "== init $$d (no backend)"; \
-	  $(TF) -chdir=$$d init -backend=false -input=false -lockfile=readonly -no-color >/dev/null; \
+	  $(TF) -chdir=$$d init -backend=false -input=false -lockfile=readonly -no-color >/dev/null || exit 1; \
 	done
 
 validate: init
-	@for d in $(INFRA); do echo "== validate $$d"; $(TF) -chdir=$$d validate -no-color; done
+	@for d in $(INFRA); do echo "== validate $$d"; $(TF) -chdir=$$d validate -no-color || exit 1; done
 
 tftest: init
-	@for d in $(INFRA); do echo "== test $$d"; $(TF) -chdir=$$d test -no-color; done
+	@for d in $(INFRA); do echo "== test $$d"; $(TF) -chdir=$$d test -no-color || exit 1; done
 
 tflint: | $(CACHE)/tflint
 	$(TFLINT) --init --config=/repo/.tflint.hcl
-	@for d in $(INFRA); do echo "== tflint $$d"; $(TFLINT) --chdir=$$d --config=/repo/.tflint.hcl; done
+	@for d in $(INFRA); do echo "== tflint $$d"; $(TFLINT) --chdir=$$d --config=/repo/.tflint.hcl || exit 1; done
 
 # Scanners write JSON; `gate` decides, using security/exceptions.json.
 checkov: | out
@@ -92,7 +94,7 @@ unit:
 lock: | $(CACHE)/terraform
 	@for d in $(INFRA); do \
 	  $(TF) -chdir=$$d providers lock -platform=linux_amd64 -platform=linux_arm64 \
-	    -platform=darwin_arm64 -platform=darwin_amd64; \
+	    -platform=darwin_arm64 -platform=darwin_amd64 || exit 1; \
 	done
 
 clean:

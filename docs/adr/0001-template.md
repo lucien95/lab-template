@@ -5,6 +5,8 @@ Status: proposed · Date: YYYY-MM-DD
 Copy this file as `NNNN-short-title.md`, one per decision. Tier minimums: compact ≥ 1, full ≥ 3.
 Each ADR becomes one `decisions` entry in `portfolio/<slug>.mdx`, with the same five parts.
 Write only what was actually weighed. Never invent an option or a trade-off.
+If this decision is why a scanner finding is accepted, name the check ID here (e.g. CKV_AWS_144) and
+point a `design` entry in `security/exceptions.json` at this file.
 
 ## Context
 
